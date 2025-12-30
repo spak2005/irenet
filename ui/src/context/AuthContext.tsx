@@ -33,7 +33,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function checkSession() {
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
+      // Add timeout to prevent infinite loading
+      const timeoutPromise = new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('Session check timeout')), 5000)
+      );
+      
+      const sessionPromise = supabase.auth.getSession();
+      const { data: { session }, error } = await Promise.race([sessionPromise, timeoutPromise]) as any;
       
       if (error) {
         console.error('Session check error:', error);
@@ -43,11 +49,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (session?.access_token) {
         setAccessToken(session.access_token);
-        const userData = await api.getCurrentUser(session.access_token);
-        setUser(userData);
+        try {
+          const userData = await api.getCurrentUser(session.access_token);
+          setUser(userData);
+        } catch (userError) {
+          console.error('Error fetching user data:', userError);
+          // Continue without user data - allow app to load
+        }
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error checking session:', error);
+      // Check if it's a network error
+      if (error?.message?.includes('Failed to fetch') || 
+          error?.message?.includes('ERR_NAME_NOT_RESOLVED') ||
+          error?.message?.includes('timeout')) {
+        console.warn('Supabase connection failed - continuing without authentication');
+        // Clear any stale session data
+        setUser(null);
+        setAccessToken(null);
+      }
     } finally {
       setLoading(false);
     }
